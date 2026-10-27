@@ -1,0 +1,49 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+
+import HomeView from '@/views/HomeView.vue'
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    name: 'home',
+    component: HomeView,
+    meta: { title: '首页' },
+  },
+  {
+    // 分类管理页使用路由懒加载，尽量拆分首屏体积
+    path: '/categories',
+    name: 'categories',
+    component: () => import('@/views/CategoryView.vue'),
+    meta: { title: '商品分类管理' },
+  },
+  {
+    path: '/products',
+    name: 'products',
+    component: () => import('@/views/ProductView.vue'),
+    meta: { title: '商品管理' },
+  },
+  {
+    path: '/files',
+    name: 'files',
+    component: () => import('@/views/FileAssetView.vue'),
+    meta: { title: '图片资源管理' },
+  },
+  {
+    // 兜底：未匹配的地址回首页
+    path: '/:pathMatch(.*)*',
+    redirect: '/',
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes,
+  scrollBehavior: () => ({ top: 0 }),
+})
+
+router.afterEach((to) => {
+  const title = to.meta.title as string | undefined
+  document.title = title ? `${title} · NextGenPOS MIS` : 'NextGenPOS MIS'
+})
+
+export default router
