@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { createSale, getSale } from '@/api/sale'
-import type { CreateSaleRequest, SaleDetail } from '@/types/sale'
+import {
+  endSale,
+  enterItem,
+  getSale,
+  getUnpaidSales,
+  makeNewSale,
+  makePayment,
+} from '@/api/sale'
+import type { SaleDetail, SalePage } from '@/types/sale'
 import { get, post } from '@/utils/request'
 
 vi.mock('@/utils/request', () => ({
@@ -9,25 +16,18 @@ vi.mock('@/utils/request', () => ({
   post: vi.fn(),
 }))
 
-const request: CreateSaleRequest = {
-  items: [
-    { productId: 1, quantity: 2 },
-    { productId: 2, quantity: 1 },
-  ],
-  cashTendered: 100,
-}
-
 const sale: SaleDetail = {
   saleId: 8,
-  saleNo: 'S20261027210000000ABCDEF',
-  status: 'PAID',
-  totalAmount: 27.18,
-  cashTendered: 100,
-  changeAmount: 72.82,
-  paymentMethod: 'CASH',
-  createdAt: '2026-10-27T21:00:00',
+  saleNo: 'S20261103190000123456',
+  status: 'PENDING',
+  totalAmount: 24.68,
+  createdAt: '2026-11-03T19:00:00',
+  canAcceptItems: true,
+  canEnd: true,
+  canPay: false,
   items: [
     {
+      itemId: 1,
       productId: 1,
       productName: '测试商品',
       price: 12.34,
@@ -35,24 +35,75 @@ const sale: SaleDetail = {
       subtotal: 24.68,
     },
   ],
+  payment: null,
 }
 
-describe('api/sale：现金收银接口封装', () => {
-  it('创建销售：POST /sales', async () => {
+const page: SalePage = {
+  list: [
+    {
+      saleId: 8,
+      saleNo: sale.saleNo,
+      status: 'PENDING',
+      createdAt: sale.createdAt,
+      itemCount: 2,
+      itemSummary: '测试商品',
+      totalAmount: 24.68,
+    },
+  ],
+  total: 1,
+  pageNum: 1,
+  pageSize: 10,
+}
+
+describe('api/sale：四个系统事件与挂单接口', () => {
+  it('makeNewSale：POST /sales', async () => {
     vi.mocked(post).mockResolvedValueOnce(sale)
 
-    const result = await createSale(request)
+    await makeNewSale()
 
-    expect(result.changeAmount).toBe(72.82)
-    expect(post).toHaveBeenCalledWith('/sales', request)
+    expect(post).toHaveBeenCalledWith('/sales')
   })
 
-  it('查询销售：GET /sales/{id}', async () => {
+  it('enterItem：POST /sales/{id}/items', async () => {
+    vi.mocked(post).mockResolvedValueOnce(sale)
+    const request = { productId: 1, quantity: 2 }
+
+    await enterItem(8, request)
+
+    expect(post).toHaveBeenCalledWith('/sales/8/items', request)
+  })
+
+  it('endSale：POST /sales/{id}/end', async () => {
+    vi.mocked(post).mockResolvedValueOnce(sale)
+
+    await endSale(8)
+
+    expect(post).toHaveBeenCalledWith('/sales/8/end')
+  })
+
+  it('makePayment：POST /sales/{id}/payment', async () => {
+    vi.mocked(post).mockResolvedValueOnce({ ...sale, status: 'PAID' })
+    const request = { cashTendered: 50 }
+
+    await makePayment(8, request)
+
+    expect(post).toHaveBeenCalledWith('/sales/8/payment', request)
+  })
+
+  it('getUnpaidSales：GET /sales/unpaid', async () => {
+    vi.mocked(get).mockResolvedValueOnce(page)
+    const query = { status: 'PENDING' as const, keyword: '测试', pageNum: 1, pageSize: 10 }
+
+    await getUnpaidSales(query)
+
+    expect(get).toHaveBeenCalledWith('/sales/unpaid', query)
+  })
+
+  it('getSale：GET /sales/{id}', async () => {
     vi.mocked(get).mockResolvedValueOnce(sale)
 
-    const result = await getSale(8)
+    await getSale(8)
 
-    expect(result.saleNo).toBe('S20261027210000000ABCDEF')
     expect(get).toHaveBeenCalledWith('/sales/8')
   })
 })
