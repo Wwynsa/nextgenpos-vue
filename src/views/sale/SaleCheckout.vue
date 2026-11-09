@@ -1,199 +1,185 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
+import { endSale, enterItem, getSale, makeNewSale } from '@/api/sale'
 import { fetchProductPage } from '@/api/product'
-import { createSale } from '@/api/sale'
+import SalePayDialog from '@/components/sale/SalePayDialog.vue'
 import type { Product } from '@/types/product'
-import type { CreateSaleItemRequest, SaleDetail } from '@/types/sale'
-import { formatPrice } from '@/utils/format'
+import type { SaleDetail, SaleStatus } from '@/types/sale'
+import { formatDateTime, formatPrice } from '@/utils/format'
 
-interface CartLine {
-  productId: number
-  productName: string
-  unit: string | null
-  price: number
-  priceCents: number
-  quantity: number
-  stock: number
-}
+const route = useRoute()
+const router = useRouter()
 
 const products = ref<Product[]>([])
 const loadingProducts = ref(false)
 const selectedProductId = ref<number | null>(null)
-const addQuantity = ref<number | null>(1)
-const cart = ref<CartLine[]>([])
-const cashTendered = ref<number | null>(null)
-const submitting = ref(false)
+const quantity = ref<number | null>(1)
+const currentSale = ref<SaleDetail | null>(null)
+const creating = ref(false)
+const entering = ref(false)
+const ending = ref(false)
+const payVisible = ref(false)
+
+const statusMeta: Record<SaleStatus, { label: string; type: 'info' | 'warning' | 'success' }> = {
+  PENDING: { label: '录入中', type: 'info' },
+  ENDED: { label: '待支付', type: 'warning' },
+  PAID: { label: '已支付', type: 'success' },
+}
 
 const availableProducts = computed(() =>
   products.value.filter((product) => product.status === 1 && product.stock > 0),
 )
-
 const selectedProduct = computed(
   () => availableProducts.value.find((product) => product.id === selectedProductId.value) ?? null,
 )
-
-const totalCents = computed(() =>
-  cart.value.reduce((total, line) => total + line.priceCents * line.quantity, 0),
+const status = computed(() =>
+  currentSale.value ? statusMeta[currentSale.value.status] : null,
 )
 
-const totalAmount = computed(() => totalCents.value / 100)
-
-function toCents(amount: number): number {
-  return Math.round(amount * 100)
-}
-
-function formatProductOption(product: Product): string {
+function productLabel(product: Product): string {
   return `${product.name} · ${formatPrice(product.price)} · 库存 ${product.stock}`
 }
 
 async function loadProducts(): Promise<void> {
   loadingProducts.value = true
   try {
-    const result = await fetchProductPage({
-      status: 1,
-      pageNum: 1,
-      pageSize: 100,
-    })
+    const result = await fetchProductPage({ status: 1, pageNum: 1, pageSize: 100 })
     products.value = result.list
-    if (
-      selectedProductId.value !== null &&
-      !availableProducts.value.some((product) => product.id === selectedProductId.value)
-    ) {
-      selectedProductId.value = null
-    }
   } catch {
-    // 错误提示由 request.ts 拦截器统一弹出
+    // request.ts 统一提示
   } finally {
     loadingProducts.value = false
   }
 }
 
-function handleProductChange(): void {
-  addQuantity.value = 1
+async function startNewSale(skipConfirm = false): Promise<void> {
+  if (!skipConfirm && currentSale.value && currentSale.value.status !== 'PAID') {
+    try {
+      await ElMessageBox.confirm(
+        `当前订单 ${currentSale.value.saleNo} 尚未支付。离开后可在“挂单管理”中恢复，是否继续？`,
+        '新开一单',
+        {
+          type: 'warning',
+          confirmButtonText: '新开一单',
+          cancelButtonText: '留在本单',
+        },
+      )
+    } catch {
+      return
+    }
+  }
+
+  creating.value = true
+  try {
+    currentSale.value = await makeNewSale()
+    selectedProductId.value = null
+    quantity.value = 1
+    await router.replace({ path: '/sale/checkout' })
+  } catch {
+    // request.ts 统一提示
+  } finally {
+    creating.value = false
+  }
 }
 
-function handleAddLine(): void {
+async function restoreSale(saleId: number): Promise<void> {
+  creating.value = true
+  try {
+    currentSale.value = await getSale(saleId)
+  } catch {
+    await router.replace({ path: '/sale/checkout' })
+  } finally {
+    creating.value = false
+  }
+}
+
+async function handleAddItem(): Promise<void> {
+  const sale = currentSale.value
   const product = selectedProduct.value
-  const quantity = addQuantity.value
-  if (!product) {
-    ElMessage.warning('请先选择商品')
+  const buyQuantity = quantity.value
+  if (!sale) {
+    ElMessage.warning('请先新开一单或恢复挂单')
     return
   }
-  if (quantity === null || !Number.isInteger(quantity) || quantity <= 0) {
+  if (!sale.canAcceptItems) {
+    ElMessage.warning('订单已结束，不能再添加商品')
+    return
+  }
+  if (!product) {
+    ElMessage.warning('请选择商品')
+    return
+  }
+  if (buyQuantity === null || !Number.isInteger(buyQuantity) || buyQuantity <= 0) {
     ElMessage.warning('购买数量必须为正整数')
     return
   }
 
-  const currentLine = cart.value.find((line) => line.productId === product.id)
-  const nextQuantity = (currentLine?.quantity ?? 0) + quantity
-  if (nextQuantity > product.stock) {
-    ElMessage.warning(`商品库存不足，当前库存 ${product.stock}`)
-    return
-  }
-
-  if (currentLine) {
-    currentLine.quantity = nextQuantity
-  } else {
-    cart.value.push({
+  entering.value = true
+  try {
+    currentSale.value = await enterItem(sale.saleId, {
       productId: product.id,
-      productName: product.name,
-      unit: product.unit,
-      price: product.price,
-      priceCents: toCents(product.price),
-      quantity,
-      stock: product.stock,
+      quantity: buyQuantity,
     })
-  }
-  addQuantity.value = 1
-  ElMessage.success('商品已加入清单')
-}
-
-function handleRemoveLine(index: number): void {
-  cart.value.splice(index, 1)
-}
-
-async function handleClear(): Promise<void> {
-  if (cart.value.length === 0) return
-  try {
-    await ElMessageBox.confirm('确定清空当前购物清单并重新开始吗？', '清空清单', {
-      type: 'warning',
-      confirmButtonText: '清空',
-      cancelButtonText: '取消',
-    })
+    quantity.value = 1
+    ElMessage.success('商品已加入订单')
   } catch {
-    return
-  }
-  resetCheckout(false)
-  ElMessage.success('购物清单已清空')
-}
-
-function resetCheckout(clearCash = true): void {
-  cart.value = []
-  selectedProductId.value = null
-  addQuantity.value = 1
-  if (clearCash) {
-    cashTendered.value = null
-  }
-}
-
-function showSuccess(result: SaleDetail): Promise<unknown> {
-  const content = h('div', { class: 'sale-success-detail' }, [
-    h('p', [h('strong', '销售单号：'), result.saleNo]),
-    h('p', [h('strong', '应付金额：'), formatPrice(result.totalAmount)]),
-    h('p', [h('strong', '实收现金：'), formatPrice(result.cashTendered)]),
-    h('p', { class: 'change-amount' }, [
-      h('strong', '找零金额：'),
-      formatPrice(result.changeAmount),
-    ]),
-  ])
-  return ElMessageBox.alert(content, '收银成功', {
-    type: 'success',
-    confirmButtonText: '继续收银',
-  })
-}
-
-async function handleCheckout(): Promise<void> {
-  if (cart.value.length === 0) {
-    ElMessage.warning('购物清单为空，请先加入商品')
-    return
-  }
-  if (cashTendered.value === null) {
-    ElMessage.warning('请输入实收现金')
-    return
-  }
-
-  const cashCents = toCents(cashTendered.value)
-  if (cashCents < totalCents.value) {
-    ElMessage.warning('实收金额不足')
-    return
-  }
-
-  const items: CreateSaleItemRequest[] = cart.value.map((line) => ({
-    productId: line.productId,
-    quantity: line.quantity,
-  }))
-
-  submitting.value = true
-  try {
-    const result = await createSale({
-      items,
-      cashTendered: cashCents / 100,
-    })
-    resetCheckout()
-    void loadProducts()
-    await showSuccess(result)
-  } catch {
-    // 后端业务错误（库存不足/现金不足等）已由 request.ts 统一弹出 ElMessage
+    // request.ts 统一提示
   } finally {
-    submitting.value = false
+    entering.value = false
   }
 }
 
-onMounted(() => {
+async function handleEndSale(): Promise<void> {
+  if (!currentSale.value) return
+  ending.value = true
+  try {
+    currentSale.value = await endSale(currentSale.value.saleId)
+    selectedProductId.value = null
+    ElMessage.success('订单已结束，请收款或挂单')
+  } catch {
+    // request.ts 统一提示
+  } finally {
+    ending.value = false
+  }
+}
+
+async function handleHold(): Promise<void> {
+  if (!currentSale.value || currentSale.value.status !== 'ENDED') return
+  const saleNo = currentSale.value.saleNo
+  currentSale.value = null
+  selectedProductId.value = null
+  await router.replace({ path: '/sale/checkout' })
+  ElMessage.success(`订单 ${saleNo} 已挂起，可在挂单管理中恢复`)
+}
+
+function handlePaid(): void {
+  currentSale.value = null
+  selectedProductId.value = null
+  quantity.value = 1
+  void router.replace({ path: '/sale/checkout' })
   void loadProducts()
+}
+
+onMounted(async () => {
+  await loadProducts()
+  const saleId = Number(route.query.saleId)
+  if (Number.isInteger(saleId) && saleId > 0) {
+    await restoreSale(saleId)
+  }
 })
+
+watch(
+  () => route.query.saleId,
+  (value) => {
+    const saleId = Number(value)
+    if (Number.isInteger(saleId) && saleId > 0 && currentSale.value?.saleId !== saleId) {
+      void restoreSale(saleId)
+    }
+  },
+)
 </script>
 
 <template>
@@ -201,156 +187,211 @@ onMounted(() => {
     <el-card shadow="never">
       <template #header>
         <div class="card-header">
-          <div>
+          <div class="title-group">
             <span class="page-title">收银台</span>
-            <el-tag type="success" effect="plain" disable-transitions>现金支付</el-tag>
+            <el-tag v-if="status" :type="status.type" effect="plain">
+              {{ status.label }}
+            </el-tag>
           </div>
-          <span class="text-muted">选择商品 → 核对清单 → 输入实收 → 结账</span>
+          <div class="header-actions">
+            <el-button @click="router.push('/sale/unpaid')">挂单管理</el-button>
+            <el-button type="primary" :loading="creating" @click="startNewSale()">
+              <el-icon><Plus /></el-icon>
+              新开一单
+            </el-button>
+          </div>
         </div>
       </template>
 
-      <el-alert
-        title="本收银台仅支持现金支付，结账成功后会立即扣减商品库存。"
-        type="info"
-        :closable="false"
-        show-icon
-        class="checkout-alert"
-      />
-
-      <section class="product-picker">
-        <h3>选择商品</h3>
-        <el-form inline @submit.prevent="handleAddLine">
-          <el-form-item label="商品">
-            <el-select
-              v-model="selectedProductId"
-              filterable
-              clearable
-              placeholder="按名称搜索商品"
-              style="width: 430px"
-              :loading="loadingProducts"
-              @change="handleProductChange"
-            >
-              <el-option
-                v-for="product in availableProducts"
-                :key="product.id"
-                :label="formatProductOption(product)"
-                :value="product.id"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="数量">
-            <el-input-number
-              v-model="addQuantity"
-              :min="1"
-              :max="selectedProduct?.stock ?? 1"
-              :precision="0"
-              :step="1"
-              controls-position="right"
-              style="width: 130px"
-            />
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" native-type="submit">
-              <el-icon><Plus /></el-icon>
-              加入清单
-            </el-button>
-          </el-form-item>
-        </el-form>
-        <p v-if="selectedProduct" class="product-hint">
-          当前商品：{{ selectedProduct.name }}，单价
-          {{ formatPrice(selectedProduct.price) }}，可用库存 {{ selectedProduct.stock }}
-          {{ selectedProduct.unit ?? '' }}
-        </p>
-        <p v-else class="text-muted">仅展示上架且库存大于 0 的商品。</p>
-      </section>
-
-      <section class="cart-section">
-        <div class="section-heading">
-          <h3>购物清单</h3>
-          <el-button :disabled="cart.length === 0 || submitting" @click="handleClear">
-            <el-icon><Delete /></el-icon>
-            清空重开
-          </el-button>
+      <div v-if="currentSale" class="sale-status-bar">
+        <div>
+          <span class="label">订单号</span>
+          <strong>{{ currentSale.saleNo }}</strong>
         </div>
+        <div>
+          <span class="label">状态</span>
+          <el-tag :type="statusMeta[currentSale.status].type" disable-transitions>
+            {{ statusMeta[currentSale.status].label }}
+          </el-tag>
+        </div>
+        <div>
+          <span class="label">开单时间</span>
+          <span>{{ formatDateTime(currentSale.createdAt) }}</span>
+        </div>
+      </div>
 
-        <el-table :data="cart" border stripe empty-text="尚未加入商品">
-          <el-table-column prop="productName" label="商品" min-width="240" />
-          <el-table-column label="单价" width="130" align="right">
-            <template #default="{ row }">{{ formatPrice(row.price) }}</template>
-          </el-table-column>
-          <el-table-column prop="quantity" label="数量" width="100" align="center" />
-          <el-table-column label="小计" width="140" align="right">
-            <template #default="{ row }">
-              {{ formatPrice((row.priceCents * row.quantity) / 100) }}
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="100" align="center">
-            <template #default="{ $index }">
-              <el-button
-                link
-                type="danger"
-                :disabled="submitting"
-                @click="handleRemoveLine($index)"
+      <el-empty v-else description="请新开一单，或从挂单管理恢复未支付订单">
+        <el-button type="primary" :loading="creating" @click="startNewSale(true)">
+          新开一单
+        </el-button>
+      </el-empty>
+
+      <template v-if="currentSale">
+        <section class="product-picker">
+          <h3>选择商品</h3>
+          <el-form inline @submit.prevent="handleAddItem">
+            <el-form-item label="商品">
+              <el-select
+                v-model="selectedProductId"
+                filterable
+                clearable
+                placeholder="按名称搜索商品"
+                style="width: 430px"
+                :loading="loadingProducts"
+                :disabled="!currentSale.canAcceptItems"
               >
-                删除
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </section>
-
-      <section class="settlement">
-        <div class="total-block">
-          <span>合计金额</span>
-          <strong>{{ formatPrice(totalAmount) }}</strong>
-        </div>
-        <div class="cash-block">
-          <el-form label-width="92px" @submit.prevent="handleCheckout">
-            <el-form-item label="实收现金">
+                <el-option
+                  v-for="product in availableProducts"
+                  :key="product.id"
+                  :label="productLabel(product)"
+                  :value="product.id"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="数量">
               <el-input-number
-                v-model="cashTendered"
-                :min="0"
-                :precision="2"
-                :step="10"
-                :disabled="submitting"
-                placeholder="请输入实收金额"
+                v-model="quantity"
+                :min="1"
+                :max="selectedProduct?.stock ?? 1"
+                :precision="0"
+                :step="1"
                 controls-position="right"
-                style="width: 210px"
+                :disabled="!currentSale.canAcceptItems"
+                style="width: 130px"
               />
-              <span class="cash-unit">元</span>
+            </el-form-item>
+            <el-form-item>
+              <el-button
+                type="primary"
+                native-type="button"
+                :loading="entering"
+                :disabled="!currentSale.canAcceptItems"
+                @click="handleAddItem"
+              >
+                加入清单
+              </el-button>
             </el-form-item>
           </el-form>
-          <el-button
-            type="primary"
-            size="large"
-            :loading="submitting"
-            :disabled="cart.length === 0"
-            @click="handleCheckout"
-          >
-            结账
-          </el-button>
-        </div>
-      </section>
+          <p v-if="currentSale.status !== 'PENDING'" class="locked-tip">
+            订单已结束，明细已锁定。请完成现金收款，或先挂单稍后恢复。
+          </p>
+        </section>
+
+        <section class="cart-section">
+          <div class="section-heading">
+            <h3>购物清单</h3>
+            <span class="text-muted">共 {{ currentSale.items.length }} 行商品</span>
+          </div>
+          <el-table :data="currentSale.items" border stripe empty-text="尚未加入商品">
+            <el-table-column prop="productName" label="商品" min-width="260" />
+            <el-table-column label="单价" width="130" align="right">
+              <template #default="{ row }">{{ formatPrice(row.price) }}</template>
+            </el-table-column>
+            <el-table-column prop="quantity" label="数量" width="100" align="center" />
+            <el-table-column label="小计" width="150" align="right">
+              <template #default="{ row }">{{ formatPrice(row.subtotal) }}</template>
+            </el-table-column>
+          </el-table>
+        </section>
+
+        <section class="settlement">
+          <div class="total-block">
+            <span>{{ currentSale.status === 'PENDING' ? '当前合计' : '应付金额' }}</span>
+            <strong>{{ formatPrice(currentSale.totalAmount) }}</strong>
+          </div>
+          <div class="settlement-actions">
+            <el-button
+              v-if="currentSale.canEnd"
+              type="warning"
+              size="large"
+              :loading="ending"
+              @click="handleEndSale"
+            >
+              结束订单
+            </el-button>
+            <el-button
+              v-if="currentSale.status === 'ENDED'"
+              size="large"
+              @click="handleHold"
+            >
+              挂单
+            </el-button>
+            <el-button
+              v-if="currentSale.canPay"
+              type="primary"
+              size="large"
+              @click="payVisible = true"
+            >
+              收款
+            </el-button>
+          </div>
+        </section>
+      </template>
     </el-card>
+
+    <SalePayDialog
+      v-if="currentSale"
+      v-model="payVisible"
+      :sale-id="currentSale.saleId"
+      :sale-no="currentSale.saleNo"
+      :total-amount="currentSale.totalAmount"
+      @paid="handlePaid"
+    />
   </div>
 </template>
 
 <style scoped>
-.card-header {
+.card-header,
+.title-group,
+.header-actions,
+.sale-status-bar,
+.section-heading,
+.settlement,
+.settlement-actions {
   display: flex;
   align-items: center;
+}
+
+.card-header,
+.section-heading,
+.settlement {
   justify-content: space-between;
+}
+
+.card-header {
   gap: 16px;
 }
 
+.title-group,
+.header-actions,
+.settlement-actions {
+  gap: 10px;
+}
+
 .page-title {
-  margin-right: 12px;
   font-size: 18px;
   font-weight: 600;
 }
 
-.checkout-alert {
-  margin-bottom: 20px;
+.sale-status-bar {
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+  padding: 14px 18px;
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+}
+
+.sale-status-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sale-status-bar .label {
+  color: #909399;
+  font-size: 13px;
 }
 
 .product-picker h3,
@@ -359,25 +400,16 @@ onMounted(() => {
   font-size: 16px;
 }
 
-.product-hint {
-  margin: -4px 0 0;
-  color: #606266;
+.locked-tip {
+  margin: 0;
+  color: #b88230;
 }
 
 .cart-section {
-  margin-top: 24px;
-}
-
-.section-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  margin-top: 22px;
 }
 
 .settlement {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 24px;
   margin-top: 20px;
   padding: 20px 24px;
@@ -399,37 +431,16 @@ onMounted(() => {
   line-height: 1;
 }
 
-.cash-block {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.cash-block :deep(.el-form-item) {
-  margin-bottom: 0;
-}
-
-.cash-unit {
-  margin-left: 8px;
-  color: #606266;
-}
-
-:deep(.sale-success-detail p) {
-  margin: 10px 0;
-}
-
-:deep(.sale-success-detail .change-amount) {
-  color: #f56c6c;
-  font-size: 18px;
-}
-
 @media (max-width: 900px) {
+  .card-header,
+  .sale-status-bar,
   .settlement {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .cash-block {
+  .header-actions,
+  .settlement-actions {
     flex-wrap: wrap;
   }
 }

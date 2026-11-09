@@ -29,6 +29,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '收银台' },
   },
   {
+    path: '/sale/unpaid',
+    name: 'sale-unpaid',
+    component: () => import('@/views/sale/SaleUnpaidView.vue'),
+    meta: { title: '挂单管理' },
+  },
+  {
     path: '/files',
     name: 'files',
     component: () => import('@/views/FileAssetView.vue'),

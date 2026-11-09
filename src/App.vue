@@ -23,6 +23,7 @@ const activeMenu = computed(() => route.path)
         <el-menu-item index="/categories">商品分类</el-menu-item>
         <el-menu-item index="/products">商品管理</el-menu-item>
         <el-menu-item index="/sale/checkout">收银台</el-menu-item>
+        <el-menu-item index="/sale/unpaid">挂单管理</el-menu-item>
         <el-menu-item index="/files">图片资源</el-menu-item>
       </el-menu>
     </el-header>
