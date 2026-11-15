@@ -23,6 +23,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '商品管理' },
   },
   {
+    path: '/dashboard',
+    name: 'dashboard',
+    component: () => import('@/views/DashboardView.vue'),
+    meta: { title: '数据仪表盘' },
+  },
+  {
     path: '/sale/checkout',
     name: 'sale-checkout',
     component: () => import('@/views/sale/SaleCheckout.vue'),
