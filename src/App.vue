@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
--
+
 /** el-menu 的 default-active 跟着当前路由走，保证刷新后菜单高亮正确 */
 const activeMenu = computed(() => route.path)
 </script>
@@ -25,6 +25,7 @@ const activeMenu = computed(() => route.path)
         <el-menu-item index="/dashboard">数据仪表盘</el-menu-item>
         <el-menu-item index="/sale/checkout">收银台</el-menu-item>
         <el-menu-item index="/sale/unpaid">挂单管理</el-menu-item>
+        <el-menu-item index="/sale/returns">退货管理</el-menu-item>
         <el-menu-item index="/files">图片资源</el-menu-item>
       </el-menu>
     </el-header>

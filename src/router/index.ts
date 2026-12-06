@@ -41,6 +41,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '挂单管理' },
   },
   {
+    path: '/sale/returns',
+    name: 'sale-returns',
+    component: () => import('@/views/sale/SaleReturnView.vue'),
+    meta: { title: '退货管理' },
+  },
+  {
     path: '/files',
     name: 'files',
     component: () => import('@/views/FileAssetView.vue'),
