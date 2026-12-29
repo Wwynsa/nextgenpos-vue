@@ -13,10 +13,12 @@ export interface EnterItemRequest {
 export interface MakePaymentRequest {
   method: 'CASH'
   cashTendered: number
+  pricingStrategyCode: string
 }
 
 export interface MobilePaymentRequest {
   method: Exclude<PaymentMethod, 'CASH'>
+  pricingStrategyCode: string
 }
 
 export interface MobilePaymentStart {
@@ -63,13 +65,28 @@ export interface SaleDetail {
   saleId: number
   saleNo: string
   status: SaleStatus
+  originalAmount: number
   totalAmount: number
+  pricingStrategyCode: string
+  pricingStrategyName: string
+  discountAmount: number
+  discountedAmount: number
+  finalPaymentAmount: number
   createdAt: string
   canAcceptItems: boolean
   canEnd: boolean
   canPay: boolean
   items: SaleItemDetail[]
   payment: PaymentDetail | null
+}
+
+export interface PricingOption {
+  strategyCode: string
+  strategyName: string
+  originalAmount: number
+  discountAmount: number
+  finalAmount: number
+  detail: string
 }
 
 /** 未支付订单列表行 */

@@ -3,6 +3,7 @@ import type {
   MakePaymentRequest,
   MobilePaymentRequest,
   MobilePaymentStart,
+  PricingOption,
   SaleDetail,
   SalePage,
   UnpaidSaleQuery,
@@ -22,6 +23,11 @@ export function enterItem(saleId: number, data: EnterItemRequest): Promise<SaleD
 /** endSale：结束订单并定稿总额 */
 export function endSale(saleId: number): Promise<SaleDetail> {
   return post<SaleDetail>(`/sales/${saleId}/end`)
+}
+
+/** 查询当前订单可用的原子策略和组合策略计算结果 */
+export function getPricingOptions(saleId: number): Promise<PricingOption[]> {
+  return get<PricingOption[]>(`/sales/${saleId}/pricing-options`)
 }
 
 /** makePayment：现金收款，正常收银和挂单恢复共用 */

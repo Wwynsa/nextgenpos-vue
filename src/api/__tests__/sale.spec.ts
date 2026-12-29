@@ -4,6 +4,7 @@ import {
   endSale,
   enterItem,
   confirmMobilePayment,
+  getPricingOptions,
   getSale,
   getUnpaidSales,
   makeNewSale,
@@ -22,7 +23,13 @@ const sale: SaleDetail = {
   saleId: 8,
   saleNo: 'S20261103190000123456',
   status: 'PENDING',
+  originalAmount: 24.68,
   totalAmount: 24.68,
+  pricingStrategyCode: 'ORIGINAL',
+  pricingStrategyName: '不使用优惠',
+  discountAmount: 0,
+  discountedAmount: 24.68,
+  finalPaymentAmount: 24.68,
   createdAt: '2026-11-03T19:00:00',
   canAcceptItems: true,
   canEnd: true,
@@ -85,7 +92,11 @@ describe('api/sale：四个系统事件与挂单接口', () => {
 
   it('makePayment：POST /sales/{id}/payment', async () => {
     vi.mocked(post).mockResolvedValueOnce({ ...sale, status: 'PAID' })
-    const request = { method: 'CASH' as const, cashTendered: 50 }
+    const request = {
+      method: 'CASH' as const,
+      cashTendered: 50,
+      pricingStrategyCode: 'BEST_PRICE',
+    }
 
     await makePayment(8, request)
 
@@ -94,7 +105,7 @@ describe('api/sale：四个系统事件与挂单接口', () => {
 
   it('startMobilePayment：POST /sales/{id}/payment/mobile', async () => {
     vi.mocked(post).mockResolvedValueOnce({})
-    const request = { method: 'ALIPAY' as const }
+    const request = { method: 'ALIPAY' as const, pricingStrategyCode: 'BEST_PRICE' }
 
     await startMobilePayment(8, request)
 
@@ -103,11 +114,19 @@ describe('api/sale：四个系统事件与挂单接口', () => {
 
   it('confirmMobilePayment：POST /sales/{id}/payment/mobile/confirm', async () => {
     vi.mocked(post).mockResolvedValueOnce({ ...sale, status: 'PAID' })
-    const request = { method: 'WECHAT' as const }
+    const request = { method: 'WECHAT' as const, pricingStrategyCode: 'BEST_PRICE' }
 
     await confirmMobilePayment(8, request)
 
     expect(post).toHaveBeenCalledWith('/sales/8/payment/mobile/confirm', request)
+  })
+
+  it('getPricingOptions：GET /sales/{id}/pricing-options', async () => {
+    vi.mocked(get).mockResolvedValueOnce([])
+
+    await getPricingOptions(8)
+
+    expect(get).toHaveBeenCalledWith('/sales/8/pricing-options')
   })
 
   it('getUnpaidSales：GET /sales/unpaid', async () => {

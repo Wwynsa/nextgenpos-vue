@@ -2,8 +2,18 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, h, ref, watch } from 'vue'
 
-import { confirmMobilePayment, makePayment, startMobilePayment } from '@/api/sale'
-import type { MobilePaymentStart, PaymentMethod, SaleDetail } from '@/types/sale'
+import {
+  confirmMobilePayment,
+  getPricingOptions,
+  makePayment,
+  startMobilePayment,
+} from '@/api/sale'
+import type {
+  MobilePaymentStart,
+  PaymentMethod,
+  PricingOption,
+  SaleDetail,
+} from '@/types/sale'
 import { formatPrice } from '@/utils/format'
 
 const props = defineProps<{
@@ -21,6 +31,9 @@ const emit = defineEmits<{
 const method = ref<PaymentMethod>('CASH')
 const cashTendered = ref<number | null>(null)
 const mobilePayment = ref<MobilePaymentStart | null>(null)
+const pricingOptions = ref<PricingOption[]>([])
+const selectedPricingCode = ref('ORIGINAL')
+const loadingPricing = ref(false)
 const submitting = ref(false)
 
 const methodOptions: Array<{
@@ -33,17 +46,24 @@ const methodOptions: Array<{
   { value: 'ALIPAY', label: '支付宝', caption: '支付宝沙箱网页支付' },
 ]
 
-const totalCents = computed(() => Math.round(props.totalAmount * 100))
+const selectedPricing = computed(
+  () =>
+    pricingOptions.value.find((option) => option.strategyCode === selectedPricingCode.value) ??
+    null,
+)
+const payableCents = computed(() =>
+  Math.round((selectedPricing.value?.finalAmount ?? props.totalAmount) * 100),
+)
 const cashCents = computed(() =>
   cashTendered.value === null ? 0 : Math.round(cashTendered.value * 100),
 )
 const canPay = computed(() => {
-  if (submitting.value) return false
+  if (submitting.value || loadingPricing.value || !selectedPricing.value) return false
   if (method.value !== 'CASH') return true
-  return cashTendered.value !== null && cashCents.value >= totalCents.value
+  return cashTendered.value !== null && cashCents.value >= payableCents.value
 })
 const quickAmounts = computed(() => {
-  const candidates = [totalCents.value, 5000, 10000, 20000]
+  const candidates = [payableCents.value, 10000, 20000, 50000]
   return [...new Set(candidates)].map((cents) => cents / 100)
 })
 const methodLabel = computed(
@@ -58,14 +78,45 @@ const actionLabel = computed(() => {
 watch(
   () => props.modelValue,
   (visible) => {
-    if (visible) reset()
+    if (visible) {
+      reset()
+      void loadPricingOptions()
+    }
   },
+  { immediate: true },
 )
 
 function reset(): void {
   method.value = 'CASH'
   cashTendered.value = null
   mobilePayment.value = null
+  pricingOptions.value = []
+  selectedPricingCode.value = 'ORIGINAL'
+  loadingPricing.value = false
+}
+
+async function loadPricingOptions(): Promise<void> {
+  loadingPricing.value = true
+  try {
+    pricingOptions.value = await getPricingOptions(props.saleId)
+    const best = pricingOptions.value.find((option) => option.strategyCode === 'BEST_PRICE')
+    const original = pricingOptions.value.find((option) => option.strategyCode === 'ORIGINAL')
+    selectedPricingCode.value = best?.strategyCode ?? original?.strategyCode ?? 'ORIGINAL'
+  } catch {
+    pricingOptions.value = [
+      {
+        strategyCode: 'ORIGINAL',
+        strategyName: '原价结算',
+        originalAmount: props.totalAmount,
+        discountAmount: 0,
+        finalAmount: props.totalAmount,
+        detail: '优惠策略加载失败，按原价结算',
+      },
+    ]
+    selectedPricingCode.value = 'ORIGINAL'
+  } finally {
+    loadingPricing.value = false
+  }
 }
 
 function close(): void {
@@ -82,6 +133,11 @@ function selectMethod(value: PaymentMethod): void {
   if (submitting.value || mobilePayment.value) return
   method.value = value
   cashTendered.value = null
+}
+
+function selectPricing(code: string): void {
+  if (submitting.value || mobilePayment.value) return
+  selectedPricingCode.value = code
 }
 
 async function handlePay(): Promise<void> {
@@ -101,7 +157,7 @@ async function handleCashPayment(): Promise<void> {
     ElMessage.warning('请输入实收现金')
     return
   }
-  if (cashCents.value < totalCents.value) {
+  if (cashCents.value < payableCents.value) {
     ElMessage.warning('实收现金不足')
     return
   }
@@ -111,6 +167,7 @@ async function handleCashPayment(): Promise<void> {
     const result = await makePayment(props.saleId, {
       method: 'CASH',
       cashTendered: cashCents.value / 100,
+      pricingStrategyCode: selectedPricingCode.value,
     })
     await showSuccess(result)
   } catch {
@@ -126,6 +183,7 @@ async function handleMobileStart(): Promise<void> {
   try {
     mobilePayment.value = await startMobilePayment(props.saleId, {
       method: method.value,
+      pricingStrategyCode: selectedPricingCode.value,
     })
     ElMessage.success('支付订单已创建，请完成扫码后确认')
   } catch {
@@ -141,6 +199,7 @@ async function handleMobileConfirm(): Promise<void> {
   try {
     const result = await confirmMobilePayment(props.saleId, {
       method: method.value,
+      pricingStrategyCode: selectedPricingCode.value,
     })
     await showSuccess(result)
   } catch {
@@ -167,7 +226,10 @@ async function showSuccess(result: SaleDetail): Promise<void> {
   const rows = [
     h('p', [h('strong', '销售单号：'), result.saleNo]),
     h('p', [h('strong', '支付方式：'), payment ? methodName(payment.method) : '']),
-    h('p', [h('strong', '支付金额：'), formatPrice(result.totalAmount)]),
+    h('p', [h('strong', '订单原价：'), formatPrice(result.originalAmount)]),
+    h('p', [h('strong', '优惠策略：'), result.pricingStrategyName]),
+    h('p', [h('strong', '优惠金额：'), formatPrice(result.discountAmount)]),
+    h('p', [h('strong', '最终实付：'), formatPrice(result.finalPaymentAmount)]),
   ]
   if (payment?.method === 'CASH') {
     rows.push(
@@ -208,11 +270,53 @@ function methodName(value: PaymentMethod): string {
   >
     <div class="pay-summary">
       <p>订单号：{{ saleNo }}</p>
+      <div class="original-total">
+        <span>订单原价</span>
+        <span>{{ formatPrice(totalAmount) }}</span>
+      </div>
       <div class="pay-total">
-        <span>应付金额</span>
-        <strong>{{ formatPrice(totalAmount) }}</strong>
+        <span>优惠后应付</span>
+        <strong>{{ formatPrice(payableCents / 100) }}</strong>
       </div>
     </div>
+
+    <section v-loading="loadingPricing" class="pricing-section">
+      <div class="pricing-heading">
+        <span>选择优惠策略</span>
+        <small>系统会自动计算可用优惠并优先选择最低应付</small>
+      </div>
+      <div class="pricing-options">
+        <button
+          v-for="option in pricingOptions"
+          :key="option.strategyCode"
+          type="button"
+          class="pricing-option"
+          :class="{
+            active: selectedPricingCode === option.strategyCode,
+            featured: option.strategyCode === 'BEST_PRICE',
+          }"
+          :disabled="submitting || mobilePayment !== null"
+          @click="selectPricing(option.strategyCode)"
+        >
+          <span class="pricing-name">
+            {{ option.strategyName }}
+            <el-tag
+              v-if="option.strategyCode === 'BEST_PRICE'"
+              size="small"
+              type="success"
+              effect="plain"
+            >
+              自动推荐
+            </el-tag>
+          </span>
+          <span class="pricing-detail">{{ option.detail }}</span>
+          <span class="pricing-amount">
+            优惠 {{ formatPrice(option.discountAmount) }}，应付
+            <strong>{{ formatPrice(option.finalAmount) }}</strong>
+          </span>
+        </button>
+      </div>
+    </section>
 
     <div class="method-grid" :class="{ locked: mobilePayment !== null }">
       <button
@@ -264,10 +368,10 @@ function methodName(value: PaymentMethod): string {
     </div>
 
     <p
-      v-if="method === 'CASH' && cashTendered !== null && cashCents < totalCents"
+      v-if="method === 'CASH' && cashTendered !== null && cashCents < payableCents"
       class="insufficient"
     >
-      实收金额不足，还差 {{ formatPrice((totalCents - cashCents) / 100) }}
+      实收金额不足，还差 {{ formatPrice((payableCents - cashCents) / 100) }}
     </p>
 
     <div v-if="method !== 'CASH' && !mobilePayment" class="mobile-tip">
@@ -349,6 +453,99 @@ function methodName(value: PaymentMethod): string {
 .pay-total strong {
   color: #f56c6c;
   font-size: 30px;
+}
+
+.original-total {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: #909399;
+  font-size: 13px;
+}
+
+.pricing-section {
+  margin-bottom: 18px;
+}
+
+.pricing-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  color: #303133;
+  font-weight: 600;
+}
+
+.pricing-heading small {
+  color: #909399;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.pricing-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pricing-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-height: 88px;
+  padding: 11px 12px;
+  color: #303133;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #dcdfe6;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.pricing-option:hover:not(:disabled) {
+  border-color: #67c23a;
+}
+
+.pricing-option.active {
+  background: #f0f9eb;
+  border-color: #67c23a;
+  box-shadow: 0 0 0 1px #67c23a inset;
+}
+
+.pricing-option.featured:not(.active) {
+  background: #fafcff;
+  border-color: #c6e2ff;
+}
+
+.pricing-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.pricing-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pricing-detail {
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.pricing-amount {
+  color: #606266;
+  font-size: 12px;
+}
+
+.pricing-amount strong {
+  color: #f56c6c;
+  font-size: 15px;
 }
 
 .method-grid {
@@ -513,7 +710,8 @@ function methodName(value: PaymentMethod): string {
 }
 
 @media (max-width: 600px) {
-  .method-grid {
+  .method-grid,
+  .pricing-options {
     grid-template-columns: 1fr;
   }
 

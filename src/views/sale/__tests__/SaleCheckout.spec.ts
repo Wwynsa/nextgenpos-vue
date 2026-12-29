@@ -26,6 +26,7 @@ vi.mock('@/api/sale', () => ({
   enterItem: vi.fn(),
   endSale: vi.fn(),
   getSale: vi.fn(),
+  getPricingOptions: vi.fn(),
 }))
 vi.mock('@/api/product', () => ({ fetchProductPage: vi.fn() }))
 
@@ -49,7 +50,13 @@ const pending: SaleDetail = {
   saleId: 8,
   saleNo: 'S20261103190000123456',
   status: 'PENDING',
+  originalAmount: 0,
   totalAmount: 0,
+  pricingStrategyCode: 'ORIGINAL',
+  pricingStrategyName: '不使用优惠',
+  discountAmount: 0,
+  discountedAmount: 0,
+  finalPaymentAmount: 0,
   createdAt: '2026-11-03T19:00:00',
   canAcceptItems: true,
   canEnd: false,
@@ -61,7 +68,10 @@ const pending: SaleDetail = {
 const ended: SaleDetail = {
   ...pending,
   status: 'ENDED',
+  originalAmount: 12.34,
   totalAmount: 12.34,
+  discountedAmount: 12.34,
+  finalPaymentAmount: 12.34,
   canAcceptItems: false,
   canEnd: false,
   canPay: true,
@@ -79,7 +89,10 @@ const ended: SaleDetail = {
 
 const pendingWithItem: SaleDetail = {
   ...pending,
+  originalAmount: 12.34,
   totalAmount: 12.34,
+  discountedAmount: 12.34,
+  finalPaymentAmount: 12.34,
   canEnd: true,
   items: ended.items,
 }
