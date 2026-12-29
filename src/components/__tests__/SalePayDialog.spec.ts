@@ -3,11 +3,15 @@ import ElementPlus, { ElInputNumber, ElMessageBox } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import { makePayment } from '@/api/sale'
+import { confirmMobilePayment, makePayment, startMobilePayment } from '@/api/sale'
 import SalePayDialog from '@/components/sale/SalePayDialog.vue'
 import type { SaleDetail } from '@/types/sale'
 
-vi.mock('@/api/sale', () => ({ makePayment: vi.fn() }))
+vi.mock('@/api/sale', () => ({
+  makePayment: vi.fn(),
+  startMobilePayment: vi.fn(),
+  confirmMobilePayment: vi.fn(),
+}))
 
 const paid: SaleDetail = {
   saleId: 8,
@@ -21,6 +25,8 @@ const paid: SaleDetail = {
   items: [],
   payment: {
     method: 'CASH',
+    paymentOrderNo: 'CASH-S20261103190000123456',
+    channelTradeNo: null,
     amount: 24.68,
     cashTendered: 50,
     changeAmount: 25.32,
@@ -57,6 +63,8 @@ function findButton(wrapper: ReturnType<typeof mount>, label: string) {
 describe('components/SalePayDialog：复用现金收款弹窗', () => {
   beforeEach(() => {
     vi.mocked(makePayment).mockReset()
+    vi.mocked(startMobilePayment).mockReset()
+    vi.mocked(confirmMobilePayment).mockReset()
     vi.spyOn(ElMessageBox, 'alert').mockResolvedValue('confirm' as never)
   })
 
@@ -73,7 +81,7 @@ describe('components/SalePayDialog：复用现金收款弹窗', () => {
     await findButton(wrapper, '确认收款').trigger('click')
     await flush()
 
-    expect(makePayment).toHaveBeenCalledWith(8, { cashTendered: 50 })
+    expect(makePayment).toHaveBeenCalledWith(8, { method: 'CASH', cashTendered: 50 })
     expect(wrapper.emitted('paid')?.[0]).toEqual([paid])
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
   })
@@ -90,5 +98,47 @@ describe('components/SalePayDialog：复用现金收款弹窗', () => {
 
     expect(wrapper.emitted('paid')).toBeUndefined()
     expect(wrapper.text()).toContain('实收现金')
+  })
+
+  it('支付宝先创建支付订单，确认后才发送支付成功事件', async () => {
+    vi.mocked(startMobilePayment).mockResolvedValueOnce({
+      saleId: 8,
+      saleNo: paid.saleNo,
+      method: 'ALIPAY',
+      state: 'PENDING',
+      paymentOrderNo: paid.saleNo,
+      qrCode: null,
+      paymentUrl: 'https://sandbox.alipay.example/cashier',
+      amount: 24.68,
+      message: '请使用支付宝沙箱扫码',
+    })
+    const alipayPaid: SaleDetail = {
+      ...paid,
+      payment: {
+        ...paid.payment!,
+        method: 'ALIPAY',
+        paymentOrderNo: paid.saleNo,
+        channelTradeNo: '2026ALI-SANDBOX-001',
+      },
+    }
+    vi.mocked(confirmMobilePayment).mockResolvedValueOnce(alipayPaid)
+    const wrapper = mountDialog()
+    await flush()
+
+    await findButton(wrapper, '支付宝').trigger('click')
+    await flush()
+    await findButton(wrapper, '创建支付宝支付订单').trigger('click')
+    await flush()
+
+    expect(startMobilePayment).toHaveBeenCalledWith(8, { method: 'ALIPAY' })
+    expect(wrapper.text()).toContain('等待渠道确认')
+    expect(wrapper.text()).toContain(paid.saleNo)
+    expect(wrapper.text()).toContain('打开支付宝沙箱收银台')
+
+    await findButton(wrapper, '我已完成支付').trigger('click')
+    await flush()
+
+    expect(confirmMobilePayment).toHaveBeenCalledWith(8, { method: 'ALIPAY' })
+    expect(wrapper.emitted('paid')?.[0]).toEqual([alipayPaid])
   })
 })

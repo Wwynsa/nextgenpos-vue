@@ -1,8 +1,7 @@
 /** 销售单状态：录入中、已结束待支付、已支付 */
 export type SaleStatus = 'PENDING' | 'ENDED' | 'PAID'
 
-/** 当前仅支持现金 */
-export type PaymentMethod = 'CASH'
+export type PaymentMethod = 'CASH' | 'WECHAT' | 'ALIPAY'
 
 /** enterItem 请求体 */
 export interface EnterItemRequest {
@@ -12,7 +11,24 @@ export interface EnterItemRequest {
 
 /** makePayment 请求体 */
 export interface MakePaymentRequest {
+  method: 'CASH'
   cashTendered: number
+}
+
+export interface MobilePaymentRequest {
+  method: Exclude<PaymentMethod, 'CASH'>
+}
+
+export interface MobilePaymentStart {
+  saleId: number
+  saleNo: string
+  method: Exclude<PaymentMethod, 'CASH'>
+  state: 'PENDING' | 'SUCCEEDED'
+  paymentOrderNo: string
+  qrCode: string | null
+  paymentUrl: string | null
+  amount: number
+  message: string
 }
 
 /** 挂单列表筛选参数 */
@@ -34,6 +50,8 @@ export interface SaleItemDetail {
 
 export interface PaymentDetail {
   method: PaymentMethod
+  paymentOrderNo: string
+  channelTradeNo: string | null
   amount: number
   cashTendered: number
   changeAmount: number

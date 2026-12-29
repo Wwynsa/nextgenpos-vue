@@ -273,7 +273,7 @@ watch(
             </el-form-item>
           </el-form>
           <p v-if="currentSale.status !== 'PENDING'" class="locked-tip">
-            订单已结束，明细已锁定。请完成现金收款，或先挂单稍后恢复。
+            订单已结束，明细已锁定。请选择现金、微信或支付宝收款，或先挂单稍后恢复。
           </p>
         </section>
 

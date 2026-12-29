@@ -1,6 +1,8 @@
 import type {
   EnterItemRequest,
   MakePaymentRequest,
+  MobilePaymentRequest,
+  MobilePaymentStart,
   SaleDetail,
   SalePage,
   UnpaidSaleQuery,
@@ -25,6 +27,22 @@ export function endSale(saleId: number): Promise<SaleDetail> {
 /** makePayment：现金收款，正常收银和挂单恢复共用 */
 export function makePayment(saleId: number, data: MakePaymentRequest): Promise<SaleDetail> {
   return post<SaleDetail>(`/sales/${saleId}/payment`, data)
+}
+
+/** 创建微信二维码或支付宝浏览器收银台链接 */
+export function startMobilePayment(
+  saleId: number,
+  data: MobilePaymentRequest,
+): Promise<MobilePaymentStart> {
+  return post<MobilePaymentStart>(`/sales/${saleId}/payment/mobile`, data)
+}
+
+/** 主动向支付渠道查询结果，成功后才把订单置为 PAID */
+export function confirmMobilePayment(
+  saleId: number,
+  data: MobilePaymentRequest,
+): Promise<SaleDetail> {
+  return post<SaleDetail>(`/sales/${saleId}/payment/mobile/confirm`, data)
 }
 
 /** 查询 PENDING/ENDED 未支付订单 */

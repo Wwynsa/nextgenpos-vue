@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   endSale,
   enterItem,
+  confirmMobilePayment,
   getSale,
   getUnpaidSales,
   makeNewSale,
   makePayment,
+  startMobilePayment,
 } from '@/api/sale'
 import type { SaleDetail, SalePage } from '@/types/sale'
 import { get, post } from '@/utils/request'
@@ -83,11 +85,29 @@ describe('api/sale：四个系统事件与挂单接口', () => {
 
   it('makePayment：POST /sales/{id}/payment', async () => {
     vi.mocked(post).mockResolvedValueOnce({ ...sale, status: 'PAID' })
-    const request = { cashTendered: 50 }
+    const request = { method: 'CASH' as const, cashTendered: 50 }
 
     await makePayment(8, request)
 
     expect(post).toHaveBeenCalledWith('/sales/8/payment', request)
+  })
+
+  it('startMobilePayment：POST /sales/{id}/payment/mobile', async () => {
+    vi.mocked(post).mockResolvedValueOnce({})
+    const request = { method: 'ALIPAY' as const }
+
+    await startMobilePayment(8, request)
+
+    expect(post).toHaveBeenCalledWith('/sales/8/payment/mobile', request)
+  })
+
+  it('confirmMobilePayment：POST /sales/{id}/payment/mobile/confirm', async () => {
+    vi.mocked(post).mockResolvedValueOnce({ ...sale, status: 'PAID' })
+    const request = { method: 'WECHAT' as const }
+
+    await confirmMobilePayment(8, request)
+
+    expect(post).toHaveBeenCalledWith('/sales/8/payment/mobile/confirm', request)
   })
 
   it('getUnpaidSales：GET /sales/unpaid', async () => {
